@@ -210,7 +210,9 @@ if [ "$SHRINK" -eq 1 ]; then
     # comment-only/header lines (no leading locale code) are ignored.
     LOCALES_FILE="${DBOARD_LOCALES_FILE:-$DIR/dboard-locales.cfg}"
     KEEP_LOCALES=""
-    if [ -f "$LOCALES_FILE" ]; then
+    if [ "${DBOARD_SKIP_LOCALE_TRIM:-0}" = "1" ]; then
+        echo "    DBOARD_SKIP_LOCALE_TRIM=1 set, leaving locales untouched (debugging escape hatch)"
+    elif [ -f "$LOCALES_FILE" ]; then
         KEEP_LOCALES="$(grep -E '^#[[:space:]]*[A-Za-z]{2,3}(-r[A-Za-z]{2})?[[:space:]]+--[[:space:]]' "$LOCALES_FILE" \
             | sed -E 's/^#[[:space:]]*([A-Za-z]{2,3}(-r[A-Za-z]{2})?)[[:space:]]+--.*/\1/' | paste -sd, -)"
     fi
