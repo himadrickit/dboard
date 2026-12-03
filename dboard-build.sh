@@ -205,13 +205,14 @@ if [ "$SHRINK" -eq 1 ]; then
         IFS=','; echo "    dropped native libs for: ${DROPPED_NAMES[*]}"; unset IFS
     fi
 
-    # dboard-locales.cfg: commented-out (# xx) lines are KEPT, everything else
-    # is dropped. Blank lines and comment-only/header lines are ignored.
+    # dboard-locales.cfg: lines are "<code> -- <Name>"; commented-out (# xx --
+    # Name) lines are KEPT, everything else is dropped. Blank lines and
+    # comment-only/header lines (no leading locale code) are ignored.
     LOCALES_FILE="${DBOARD_LOCALES_FILE:-$DIR/dboard-locales.cfg}"
     KEEP_LOCALES=""
     if [ -f "$LOCALES_FILE" ]; then
-        KEEP_LOCALES="$(grep -E '^#[[:space:]]*[A-Za-z]{2,3}(-r[A-Za-z]{2})?[[:space:]]*$' "$LOCALES_FILE" \
-            | sed -E 's/^#[[:space:]]*//; s/[[:space:]]+$//' | paste -sd, -)"
+        KEEP_LOCALES="$(grep -E '^#[[:space:]]*[A-Za-z]{2,3}(-r[A-Za-z]{2})?[[:space:]]+--[[:space:]]' "$LOCALES_FILE" \
+            | sed -E 's/^#[[:space:]]*([A-Za-z]{2,3}(-r[A-Za-z]{2})?)[[:space:]]+--.*/\1/' | paste -sd, -)"
     fi
 
     AAPT2="$(ls -t "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | head -1 || true)"
