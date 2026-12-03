@@ -21,10 +21,18 @@
 #
 #   --install   install the result on the connected ADB device
 #   --shrink    drop native libraries for every ABI except DBOARD_KEEP_ABI
-#               (default: arm64-v8a) and trim resource densities with
-#               aapt2 — same reasoning as Messengram's build.sh: a device
-#               only ever loads the one ABI it matches, the rest is dead
-#               weight, especially from an APKMirror "universal" bundle.
+#               (default: arm64-v8a), trim resource densities, AND strip
+#               locales not listed in dboard-locales.cfg (DBOARD_LOCALES_FILE
+#               to override the path) — all via aapt2. Same reasoning as
+#               Messengram's build.sh: a device only ever loads the one ABI
+#               it matches and the one density bucket it needs, and you only
+#               ever read the keyboard's UI in your own languages, so the
+#               rest is dead weight, especially from an APKMirror "universal"
+#               bundle. resources.arsc is usually the single biggest thing
+#               left after ABI/density trimming on an app like Gboard that
+#               ships 100+ languages, so the locale list is where most of the
+#               remaining size comes from — see dboard-locales.cfg's own
+#               header for its keep/strip convention.
 #               Requires DBOARD_KEYSTORE_PASS: it edits the APK after the
 #               Morphe CLI step, which invalidates the CLI's own throwaway
 #               signature, so --shrink always finishes by signing with
@@ -197,19 +205,35 @@ if [ "$SHRINK" -eq 1 ]; then
         IFS=','; echo "    dropped native libs for: ${DROPPED_NAMES[*]}"; unset IFS
     fi
 
+    # dboard-locales.cfg: commented-out (# xx) lines are KEPT, everything else
+    # is dropped. Blank lines and comment-only/header lines are ignored.
+    LOCALES_FILE="${DBOARD_LOCALES_FILE:-$DIR/dboard-locales.cfg}"
+    KEEP_LOCALES=""
+    if [ -f "$LOCALES_FILE" ]; then
+        KEEP_LOCALES="$(grep -E '^#[[:space:]]*[A-Za-z]{2,3}(-r[A-Za-z]{2})?[[:space:]]*$' "$LOCALES_FILE" \
+            | sed -E 's/^#[[:space:]]*//; s/[[:space:]]+$//' | paste -sd, -)"
+    fi
+
     AAPT2="$(ls -t "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | head -1 || true)"
     if [ -n "$AAPT2" ]; then
         OPTIMIZED="$OUT.optimized"
-        if "$AAPT2" optimize --target-densities "${DBOARD_KEEP_DENSITY:-xxhdpi}" \
-                -o "$OPTIMIZED" "$OUT" 2>"$DIR/build/aapt2-optimize.log"; then
+        AAPT2_ARGS=(optimize --target-densities "${DBOARD_KEEP_DENSITY:-xxhdpi}")
+        [ -n "$KEEP_LOCALES" ] && AAPT2_ARGS+=(-c "$KEEP_LOCALES")
+        AAPT2_ARGS+=(-o "$OPTIMIZED" "$OUT")
+        if "$AAPT2" "${AAPT2_ARGS[@]}" 2>"$DIR/build/aapt2-optimize.log"; then
             mv "$OPTIMIZED" "$OUT"
             echo "    trimmed resource densities to: ${DBOARD_KEEP_DENSITY:-xxhdpi}"
+            if [ -n "$KEEP_LOCALES" ]; then
+                echo "    trimmed locales, kept: $KEEP_LOCALES (see $LOCALES_FILE)"
+            else
+                echo "    note: no locales marked 'keep' in $LOCALES_FILE (or file missing) — locales untouched"
+            fi
         else
-            echo "    note: aapt2 optimize failed, keeping all densities (see build/aapt2-optimize.log)"
+            echo "    note: aapt2 optimize failed, keeping all densities/locales (see build/aapt2-optimize.log)"
             rm -f "$OPTIMIZED"
         fi
     else
-        echo "    note: aapt2 not found under \$ANDROID_HOME/build-tools, skipping density trim"
+        echo "    note: aapt2 not found under \$ANDROID_HOME/build-tools, skipping density/locale trim"
     fi
 
     echo "    size: $BEFORE -> $(du -h "$OUT" | cut -f1)"
