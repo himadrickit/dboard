@@ -30,7 +30,7 @@
 #   make status     GITHUB_TOKEN/GITHUB_ACTOR/DBOARD_KEYSTORE_PASS/.env/tools state
 
 OUT_DIR    ?= out
-GBOARD_APK ?= gboard.apk
+GBOARD_APK ?= gboard.apkm
 BUILD_FLAGS ?=
 
 # Load .env if present. Each KEY=VALUE line becomes a make variable AND is
