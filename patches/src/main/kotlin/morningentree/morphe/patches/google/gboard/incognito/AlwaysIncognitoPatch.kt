@@ -1,0 +1,98 @@
+package morningentree.morphe.patches.google.gboard.incognito
+
+import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.removeInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.bytecodePatch
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import morningentree.morphe.patches.google.gboard.detection.signature.bypassSignaturePatch
+import morningentree.morphe.patches.google.gboard.shared.COMPATIBILITY_GBOARD
+import morningentree.morphe.util.returnEarly
+import java.util.logging.Logger
+
+@Suppress("unused")
+val alwaysIncognitoPatch = bytecodePatch(
+    name = "Always incognito mode",
+    description = "Always opens Gboard in incognito mode to disable typing-history collection and " +
+        "personalization, while keeping clipboard and voice typing working in incognito. Off by " +
+        "default in Dboard: this is a bigger UX trade than a privacy one — it also means Gboard " +
+        "never learns new words, which is a real cost for daily typing. Dboard's other privacy " +
+        "patches (network blocking, telemetry/federated-learning disable) don't depend on this " +
+        "one being on. Turn it on yourself if you want it anyway.",
+    default = false,
+) {
+    compatibleWith(COMPATIBILITY_GBOARD)
+
+    dependsOn(bypassSignaturePatch)
+
+    val logger = Logger.getLogger(this::class.java.name)
+
+    execute {
+        val incognitoMethod = IsIncognitoModeFingerprint.methodOrNull
+            ?: IsIncognitoModeV2Fingerprint.methodOrNull
+            ?: IsIncognitoModeInlinedFingerprint.methodOrNull
+            ?: throw PatchException("Failed to force-enable incognito mode.")
+
+        when (incognitoMethod) {
+            IsIncognitoModeInlinedFingerprint.methodOrNull -> {
+                val matches = IsIncognitoModeInlinedFingerprint.instructionMatches
+                val requestIncognitoModeIndex = matches.last().index
+                val isIncognitoModeIndex = requestIncognitoModeIndex - 1
+
+                val register = incognitoMethod
+                    .getInstruction<FiveRegisterInstruction>(requestIncognitoModeIndex)
+                    .registerD
+
+                incognitoMethod.replaceInstruction(
+                    index = isIncognitoModeIndex,
+                    smaliInstruction = "const/4 v$register, 0x1",
+                )
+            }
+            else -> incognitoMethod.returnEarly(true)
+        }
+
+        runCatching {
+            OnPrimaryClipChangedFingerprint.method.apply {
+                val matches = OnPrimaryClipChangedFingerprint.instructionMatches
+                val startIndex = matches.first().index
+                val endIndex = matches.last().index
+                removeInstructions(
+                    index = startIndex,
+                    count = (endIndex - startIndex) + 1,
+                )
+            }
+        }.onSuccess {
+            logger.info("[Found] Enabled clipboard in incognito.")
+        }.onFailure {
+            logger.warning("[Skipped] Could not enable clipboard in incognito: ${it.message}")
+        }
+
+        val dictationGatePatched = runCatching {
+            DictationIncognitoGateFingerprint.method.apply {
+                val ifNezIndex = DictationIncognitoGateFingerprint.instructionMatches[1].index
+                replaceInstruction(ifNezIndex, "nop")
+            }
+        }.onSuccess {
+            logger.info("[Found] Enabled dictation in incognito (18.x gate).")
+        }.onFailure {
+            logger.info("[Skipped] Dictation-in-incognito gate not found (older Gboard?): ${it.message}")
+        }.isSuccess
+
+        runCatching {
+            EnableVoiceTypingFingerprint.method.apply {
+                val index = EnableVoiceTypingFingerprint.instructionMatches.last().index
+                val register = getInstruction<OneRegisterInstruction>(index).registerA
+                addInstruction(index, "const/4 v$register, 0x0")
+            }
+        }.onSuccess {
+            logger.info("[Found] Enabled voice typing in incognito (legacy gate).")
+        }.onFailure {
+            if (!dictationGatePatched) {
+                logger.warning("[Skipped] Could not enable voice typing in incognito: ${it.message}")
+            }
+        }
+    }
+}

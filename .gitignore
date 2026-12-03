@@ -1,0 +1,30 @@
+# Secrets
+.env
+
+# Build outputs
+out/
+patches/build/
+.gradle/
+build/
+*.apk
+*.apkm
+*.xapk
+*.apks
+*.idsig
+*.mpe
+*.mpp
+
+# Local tooling (Morphe CLI / APKEditor, downloaded by `make tools`)
+tools/
+
+# Signing material — back this up yourself, it's not meant to be committed
+*.keystore
+*.jks
+
+# Nix / direnv
+.direnv/
+result
+result-*
+
+# OS
+.DS_Store
