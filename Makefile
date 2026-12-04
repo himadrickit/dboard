@@ -30,7 +30,11 @@
 #   make status     GITHUB_TOKEN/GITHUB_ACTOR/DBOARD_KEYSTORE_PASS/.env/tools state
 
 OUT_DIR    ?= out
-GBOARD_APK ?= gboard.apkm
+VERSION ?= v18.6.9
+GBOARD_APK_64 ?= gboard-$(VERSION)_arm64-v8a.apk
+GBOARD_APK_ARM ?= gboard-$(VERSION)_armeabi-v7a.apk
+DBOARD_APK_64 ?= dboard-$(VERSION)_arm64-v8a.apk
+DBOARD_APK_ARM ?= dboard-$(VERSION)_armeabi-v7a.apk
 BUILD_FLAGS ?=
 
 # Load .env if present. Each KEY=VALUE line becomes a make variable AND is
@@ -62,8 +66,15 @@ check-token:
 		exit 1; \
 	fi
 
-check-apk:
-	@if [ ! -f "$(GBOARD_APK)" ]; then \
+check-apk-64:
+	@if [ ! -f "$(GBOARD_APK_64)" ]; then \
+		echo "Missing $(GBOARD_APK): download a Gboard APK (e.g. from APKMirror) and point" >&2; \
+		echo "  GBOARD_APK at it: make build GBOARD_APK=path/to/gboard.apk" >&2; \
+		exit 1; \
+	fi
+
+check-apk-arm:
+	@if [ ! -f "$(GBOARD_APK_ARM)" ]; then \
 		echo "Missing $(GBOARD_APK): download a Gboard APK (e.g. from APKMirror) and point" >&2; \
 		echo "  GBOARD_APK at it: make build GBOARD_APK=path/to/gboard.apk" >&2; \
 		exit 1; \
@@ -92,16 +103,28 @@ morphe: check-token
 	@cp patches/build/libs/*.mpp $(OUT_DIR)/ 2>/dev/null || true
 	@$(MAKE) --no-print-directory output
 
-build: check-token check-apk
+build-64: check-token check-apk-64
 	@ls tools/morphe-cli-*.jar tools/morphe-desktop-*.jar >/dev/null 2>&1 || $(MAKE) --no-print-directory tools
 	chmod +x dboard-build.sh
-	$(NIX_RUN) ./dboard-build.sh "$(GBOARD_APK)" $(BUILD_FLAGS)
+	./dboard-build.sh "$(GBOARD_APK_64)" $(BUILD_FLAGS)
 	@$(MAKE) --no-print-directory output
 
-release: check-token check-apk check-release-sig keystore
+release-64: check-token check-apk-64 check-release-sig keystore
 	@ls tools/morphe-cli-*.jar tools/morphe-desktop-*.jar >/dev/null 2>&1 || $(MAKE) --no-print-directory tools
 	chmod +x dboard-build.sh
-	$(NIX_RUN) ./dboard-build.sh "$(GBOARD_APK)" --shrink $(BUILD_FLAGS)
+	./dboard-build.sh "$(GBOARD_APK_64)" --shrink $(BUILD_FLAGS)
+	@$(MAKE) --no-print-directory output
+
+build-arm: check-token check-apk-arm
+	@ls tools/morphe-cli-*.jar tools/morphe-desktop-*.jar >/dev/null 2>&1 || $(MAKE) --no-print-directory tools
+	chmod +x dboard-build.sh
+	./dboard-build.sh "$(GBOARD_APK_ARM)" $(BUILD_FLAGS)
+	@$(MAKE) --no-print-directory output
+
+release-arm: check-token check-apk-arm check-release-sig keystore
+	@ls tools/morphe-cli-*.jar tools/morphe-desktop-*.jar >/dev/null 2>&1 || $(MAKE) --no-print-directory tools
+	chmod +x dboard-build.sh
+	./dboard-build.sh "$(GBOARD_APK_ARM)" --shrink $(BUILD_FLAGS)
 	@$(MAKE) --no-print-directory output
 
 # Self-signed PKCS12 keystore for `release`. Generated once and reused for
@@ -122,8 +145,10 @@ keystore: check-release-sig
 	fi
 
 output:
-	@if [ -f Dboard.apk ]; then \
-		echo "APK ready: Dboard.apk ($$(du -h Dboard.apk | cut -f1))"; \
+	@if [ -f "$(DBOARD_APK_64)" ]; then \
+		echo "APK ready: $(DBOARD_APK_64) ($$(du -h "$(DBOARD_APK_64)" | cut -f1))"; \
+	elif [ -f "$(DBOARD_APK_ARM)" ]; then \
+		echo "APK ready: $(DBOARD_APK_ARM) ($$(du -h "$(DBOARD_APK_ARM)" | cut -f1))"; \
 	fi
 	@if ls $(OUT_DIR)/*.mpp >/dev/null 2>&1; then \
 		echo "Bundle ready:"; ls -la $(OUT_DIR)/*.mpp; \
