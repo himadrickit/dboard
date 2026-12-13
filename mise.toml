@@ -1,0 +1,194 @@
+# dboard-mise.toml — compacted (v2). Makefile → mise.
+#
+#   deploy:  cp dboard-mise.toml <repo>/mise.toml && mise trust && mise install && mise run sdk
+#   help:    mise tasks
+#   build:   mise run build            (64-bit default)
+#            ARCH=arm mise run build   or  mise run build-arm   (aliases keep old names)
+#            GBOARD_APK_64=path.apk mise run build   (overrides work: inline env > defaults)
+#   release: mise run release / mise run release-64  (needs DBOARD_KEYSTORE_PASS in .env)
+#
+# Design: defaults live INSIDE tasks (${VAR:-...}) because mise config [env] would beat
+# both .env and inline env — this preserves make's `?=` override rules. Set VERSION /
+# VERSION_LITE / BUILD_FLAGS / GBOARD_APK_* / GITHUB_ACTOR in .env to customize.
+# GITHUB_ACTOR: put GITHUB_ACTOR=<your github login> in .env; the gh-api fallback line
+# exists in morphe/build/release for when you don't.
+
+[env]
+_.file = ".env"
+
+[tools]
+java = "temurin-21"      # keytool + ./gradlew (wrapper needs no system gradle)
+github-cli = "latest"    # gh for tools
+android-sdk = "latest"   # adb for install — provision once: mise run sdk
+
+[tasks.sdk]
+description = "One-time: adb + android-35 + build-tools 35/36 into the mise android-sdk"
+run = '''
+android sdk install platform-tools
+android sdk install platforms/android-35
+android sdk install build-tools/35.0.0
+android sdk install build-tools/36.0.0
+'''
+
+[tasks.check-token]
+description = "Guard: GITHUB_TOKEN set (Morphe Gradle plugin lives on GitHub Packages)"
+run = '''
+[ -n "${GITHUB_TOKEN:-}" ] || {
+  echo "Missing GITHUB_TOKEN: export it or put it in .env (classic PAT with read:packages)" >&2
+  exit 1
+}
+'''
+
+# Fetches the two jars dboard-build.sh needs: Morphe CLI (the patcher) and APKEditor
+# (only for split .apkm/.xapk/.apks bundles).
+# HTTP 618 (jwt:expired, active GitHub incident since 2026-11-30): github.com serves a
+# CACHED 302 whose signed link already expired — retrying the same web URL can keep
+# hitting stale cache nodes. The fallback asks api.github.com's asset endpoint instead,
+# which signs a FRESH CDN URL on every request, so it bypasses the poisoned cache.
+[tasks.tools]
+description = "Fetch Morphe CLI + APKEditor jars into ./tools/ (618-proof: web download, REST API fallback)"
+depends = ["check-token"]
+run = '''
+bash fetch-tools.sh
+'''
+
+[tasks.morphe]
+description = "Build the .mpp patch bundle (gradle), copy to out/, show output"
+depends = ["check-token"]
+run = '''
+export GITHUB_ACTOR="${GITHUB_ACTOR:-$(gh api user -q .login 2>/dev/null | grep -Ex '[A-Za-z0-9-]+')}"
+./gradlew :patches:buildAndroid --no-daemon
+mkdir -p "${OUT_DIR:-out}"
+cp patches/build/libs/*.mpp "${OUT_DIR:-out}/" 2>/dev/null || true
+mise run output
+'''
+
+[tasks.build]
+description = "Patch a Gboard APK into Dboard.apk — ARCH=64|arm|lite (default 64)"
+depends = ["check-token"]
+run = '''
+export GITHUB_ACTOR="${GITHUB_ACTOR:-$(gh api user -q .login 2>/dev/null | grep -Ex '[A-Za-z0-9-]+')}"
+case "${ARCH:-64}" in
+  64)  apk="${GBOARD_APK_64:-gboard-${VERSION:-v18.6.9}_arm64-v8a.apk}" ;;
+  arm) apk="${GBOARD_APK_ARM:-gboard-${VERSION:-v18.6.9}_armeabi-v7a.apk}" ;;
+  lite) apk="${GBOARD_APK_LITE:-gboard-${VERSION_LITE:-v18.6.10~lite}_armeabi-v7a.apk}" ;;
+  *) echo "Unknown ARCH=${ARCH:-64} (use 64, arm or lite)" >&2; exit 1 ;;
+esac
+[ -f "$apk" ] || { echo "Missing $apk: download a Gboard APK (APKMirror), then GBOARD_APK_64=path mise run build" >&2; exit 1; }
+ls tools/morphe-cli-*.jar tools/morphe-desktop-*.jar >/dev/null 2>&1 || mise run tools
+chmod +x dboard-build.sh
+./dboard-build.sh "$apk" ${BUILD_FLAGS:-}
+mise run output
+'''
+
+[tasks.release]
+description = "Shrunk, release-signed build — ARCH=64|arm|lite (default 64); needs DBOARD_KEYSTORE_PASS"
+depends = ["check-token", "keystore"]
+run = '''
+export GITHUB_ACTOR="${GITHUB_ACTOR:-$(gh api user -q .login 2>/dev/null | grep -Ex '[A-Za-z0-9-]+')}"
+case "${ARCH:-64}" in
+  64)  apk="${GBOARD_APK_64:-gboard-${VERSION:-v18.6.9}_arm64-v8a.apk}" ;;
+  arm) apk="${GBOARD_APK_ARM:-gboard-${VERSION:-v18.6.9}_armeabi-v7a.apk}" ;;
+  lite) apk="${GBOARD_APK_LITE:-gboard-${VERSION_LITE:-v18.6.10~lite}_armeabi-v7a.apk}" ;;
+  *) echo "Unknown ARCH=${ARCH:-64} (use 64, arm or lite)" >&2; exit 1 ;;
+esac
+[ -f "$apk" ] || { echo "Missing $apk: download a Gboard APK (APKMirror), then GBOARD_APK_64=path mise run release" >&2; exit 1; }
+ls tools/morphe-cli-*.jar tools/morphe-desktop-*.jar >/dev/null 2>&1 || mise run tools
+chmod +x dboard-build.sh
+./dboard-build.sh "$apk" --shrink ${BUILD_FLAGS:-}
+mise run output
+'''
+
+# Self-signed PKCS12 keystore for release. Generated once, reused forever so updates
+# install in place — back it up (gitignored, like .env). 10000 days (~27 years).
+[tasks.keystore]
+description = "Generate dboard.keystore once (release signing key — back it up!)"
+run = '''
+[ -n "${DBOARD_KEYSTORE_PASS:-}" ] || {
+  echo "Missing DBOARD_KEYSTORE_PASS: release refuses throwaway-signed builds. Set it in .env (or use 'mise run build')." >&2
+  exit 1
+}
+if [ -f dboard.keystore ]; then
+  echo "dboard.keystore already exists, reusing it."
+else
+  keytool -genkeypair -v \
+    -keystore dboard.keystore -storetype PKCS12 \
+    -alias dboard -keyalg RSA -keysize 2048 -validity 10000 \
+    -storepass "${DBOARD_KEYSTORE_PASS}" \
+    -keypass "${DBOARD_KEY_PASS:-${DBOARD_KEYSTORE_PASS}}" \
+    -dname "CN=Dboard, OU=Dboard, O=Dboard, L=, ST=, C=US"
+  echo "Generated dboard.keystore — back this up, you need the same one for every future release."
+fi
+'''
+
+[tasks.output]
+description = "Report what's built (APK / bundle)"
+run = '''
+a64="${DBOARD_APK_64:-dboard-${VERSION:-v18.6.9}_arm64-v8a.apk}"
+aarm="${DBOARD_APK_ARM:-dboard-${VERSION:-v18.6.9}_armeabi-v7a.apk}"
+alite="${DBOARD_APK_LITE:-dboard-${VERSION_LITE:-v18.6.10~lite}_armeabi-v7a.apk}"
+if [ -f "$a64" ]; then
+  echo "APK ready: $a64 ($(du -h "$a64" | cut -f1))"
+elif [ -f "$aarm" ]; then
+  echo "APK ready: $aarm ($(du -h "$aarm" | cut -f1))"
+elif [ -f "$alite" ]; then
+  echo "APK ready: $alite ($(du -h "$alite" | cut -f1))"
+fi
+if ls "${OUT_DIR:-out}"/*.mpp >/dev/null 2>&1; then
+  echo "Bundle ready:"
+  ls -la "${OUT_DIR:-out}"/*.mpp
+fi
+if [ ! -f Dboard.apk ] && ! ls "${OUT_DIR:-out}"/*.mpp >/dev/null 2>&1; then
+  echo "Nothing built yet: mise run morphe (bundle only) or mise run build (full APK)"
+fi
+'''
+
+[tasks.install]
+description = "adb install -r Dboard.apk"
+run = '''
+test -f Dboard.apk || { echo "No Dboard.apk yet: mise run build" >&2; exit 1; }
+adb install -r Dboard.apk
+'''
+
+[tasks.status]
+description = "Show env/tooling state"
+run = '''
+echo ".env file:            $( [ -f .env ] && echo 'found' || echo 'not found (cp .env.example .env)' )"
+echo "GITHUB_ACTOR:         ${GITHUB_ACTOR:-<unset>}"
+echo "GITHUB_TOKEN:         $( [ -n "${GITHUB_TOKEN:-}" ] && echo '<set>' || echo '<unset>' )"
+echo "DBOARD_KEYSTORE_PASS: $( [ -n "${DBOARD_KEYSTORE_PASS:-}" ] && echo '<set> (release available)' || echo '<unset> (release will refuse)' )"
+echo "tools/:               $( ls tools/*.jar >/dev/null 2>&1 && echo 'jars present' || echo 'empty, run: mise run tools' )"
+'''
+
+[tasks.clean]
+description = "Remove build outputs"
+run = '''rm -rf patches/build "${OUT_DIR:-out}" build/patch-report.json Dboard.apk'''
+
+[tasks.distclean]
+description = "clean + remove build tools and jars"
+depends = ["clean"]
+run = "rm -rf build tools"
+
+[tasks.nuke]
+description = "clean + stop gradle daemons"
+depends = ["clean"]
+run = "./gradlew --stop || true"
+
+# --- old make target names kept as aliases (muscle memory) ---
+[tasks.build-64]
+run = "ARCH=64 mise run build"
+
+[tasks.build-arm]
+run = "ARCH=arm mise run build"
+
+[tasks.build-lite]
+run = "ARCH=lite mise run build"
+
+[tasks.release-64]
+run = "ARCH=64 mise run release"
+
+[tasks.release-arm]
+run = "ARCH=arm mise run release"
+
+[tasks.release-lite]
+run = "ARCH=lite mise run release"
