@@ -73,37 +73,16 @@ bash dboard-build.sh "$apk" --shrink ${BUILD_FLAGS:-}
 [tasks.keystore]
 description = "Generate dboard.keystore once (back it up — needed for every future release)"
 run = '''
-[ -n "${DBOARD_KEYSTORE_PASS:-}" ] || { echo "Missing DBOARD_KEYSTORE_PASS (.env) — release refuses throwaway signing" >&2; exit 1; }
-if [ -f dboard.keystore ]; then
-  echo "dboard.keystore already exists, reusing it."
-else
-  keytool -genkeypair -v -keystore dboard.keystore -storetype PKCS12 \
-    -alias dboard -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass "${DBOARD_KEYSTORE_PASS}" -keypass "${DBOARD_KEY_PASS:-${DBOARD_KEYSTORE_PASS}}" \
-    -dname "CN=Dboard, OU=Dboard, O=Dboard, L=, ST=, C=US"
-  echo "Generated dboard.keystore — back it up."
-fi
+keytool -genkeypair -v -keystore dboard.keystore -storetype PKCS12 \
+-alias dboard -keyalg RSA -keysize 2048 -validity 10000 \
+-storepass "${DBOARD_KEYSTORE_PASS}" -keypass "${DBOARD_KEY_PASS:-${DBOARD_KEYSTORE_PASS}}" \
+-dname "CN=Dboard, OU=Dboard, O=Dboard, L=, ST=, C=US"
 '''
 
 [tasks.output]
 description = "Report what's built (APK / bundle)"
 run = '''
-for apk in "${DBOARD_APK_64:-dboard-${VERSION}_arm64-v8a.apk}" \
-           "${DBOARD_APK_ARM:-dboard-${VERSION}_armeabi-v7a.apk}" \
-           "${DBOARD_APK_LITE:-dboard-${VERSION_LITE}_armeabi-v7a.apk}"; do
-  [ -f "$apk" ] && { echo "APK ready: $apk ($(du -h "$apk" | cut -f1))"; found=1; break; }
-done
-if ls "${OUT_DIR:-out}"/*.mpp >/dev/null 2>&1; then
-  echo "Bundle ready:"; ls -la "${OUT_DIR:-out}"/*.mpp; found=1
-fi
-[ -n "$found" ] || echo "Nothing built yet: mise run morphe or mise run build"
-'''
-
-[tasks.install]
-description = "adb install -r Dboard.apk"
-run = '''
-test -f Dboard.apk || { echo "No Dboard.apk yet: mise run build" >&2; exit 1; }
-adb install -r Dboard.apk
+ls -l dboard-v* "${OUT_DIR:-out}"/
 '''
 
 [tasks.status]
