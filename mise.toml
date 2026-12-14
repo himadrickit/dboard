@@ -73,16 +73,22 @@ bash dboard-build.sh "$apk" --shrink ${BUILD_FLAGS:-}
 [tasks.keystore]
 description = "Generate dboard.keystore once (back it up — needed for every future release)"
 run = '''
-keytool -genkeypair -v -keystore dboard.keystore -storetype PKCS12 \
--alias dboard -keyalg RSA -keysize 2048 -validity 10000 \
--storepass "${DBOARD_KEYSTORE_PASS}" -keypass "${DBOARD_KEY_PASS:-${DBOARD_KEYSTORE_PASS}}" \
--dname "CN=Dboard, OU=Dboard, O=Dboard, L=, ST=, C=US"
+[ -n "${DBOARD_KEYSTORE_PASS:-}" ] || { echo "Missing DBOARD_KEYSTORE_PASS (.env) — release refuses throwaway signing" >&2; exit 1; }
+if [ -f dboard.keystore ]; then
+  echo "dboard.keystore already exists, reusing it."
+else
+  keytool -genkeypair -v -keystore dboard.keystore -storetype PKCS12 \
+    -alias dboard -keyalg RSA -keysize 2048 -validity 10000 \
+    -storepass "${DBOARD_KEYSTORE_PASS}" -keypass "${DBOARD_KEY_PASS:-${DBOARD_KEYSTORE_PASS}}" \
+    -dname "CN=Dboard, OU=Dboard, O=Dboard, L=, ST=, C=US"
+  echo "Generated dboard.keystore — back it up."
+fi
 '''
 
 [tasks.output]
 description = "Report what's built (APK / bundle)"
 run = '''
-ls -l dboard-v* "${OUT_DIR:-out}"/
+ls dboard-v* "${OUT_DIR:-out}"/
 '''
 
 [tasks.status]
